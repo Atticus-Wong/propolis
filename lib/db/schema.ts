@@ -1,4 +1,4 @@
-import { pgTable, pgEnum, uuid, text, varchar, timestamp, jsonb, boolean, integer } from "drizzle-orm/pg-core";
+import { pgTable, pgEnum, uuid, text, varchar, timestamp, jsonb, boolean, integer, uniqueIndex, index } from "drizzle-orm/pg-core";
 import { relations } from "drizzle-orm";
 
 // ─── Enums ──────────────────────────────────────────────────────────────────
@@ -130,9 +130,18 @@ export const sandboxConfigs = pgTable("sandbox_configs", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const agentClasses = pgTable("agent_classes", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  name: varchar("name", { length: 255 }).notNull().unique(),
+  description: text("description"),
+  defaultSandboxConfigId: uuid("default_sandbox_config_id").references(() => sandboxConfigs.id, { onDelete: "set null" }),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const agentCredentials = pgTable("agent_credentials", {
   id: uuid("id").primaryKey().defaultRandom(),
-  agentId: uuid("agent_id").notNull(),
+  agentId: uuid("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
   publicKey: text("public_key").notNull(),
   supervisorSignature: text("supervisor_signature"),
   status: credentialStatusEnum("status").default("active").notNull(),
@@ -140,7 +149,10 @@ export const agentCredentials = pgTable("agent_credentials", {
   expiresAt: timestamp("expires_at", { withTimezone: true }),
   revokedAt: timestamp("revoked_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => [
+  index("idx_agent_credentials_agent_status").on(table.agentId, table.status),
+  index("idx_agent_credentials_expires").on(table.expiresAt),
+]);
 
 export const agents = pgTable("agents", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -148,12 +160,15 @@ export const agents = pgTable("agents", {
   purpose: text("purpose").notNull(),
   status: agentStatusEnum("status").default("pending").notNull(),
   permittedActionCategories: actionTypeEnum("permitted_action_categories").array().notNull().default([]),
-  supervisorId: uuid("supervisor_id").notNull(),
-  credentialId: uuid("credential_id"),
-  sandboxConfigId: uuid("sandbox_config_id"),
+  supervisorId: uuid("supervisor_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  classId: uuid("class_id").references(() => agentClasses.id, { onDelete: "set null" }),
+  sandboxConfigId: uuid("sandbox_config_id").references(() => sandboxConfigs.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => [
+  index("idx_agents_supervisor").on(table.supervisorId),
+  index("idx_agents_class").on(table.classId),
+]);
 
 export const policies = pgTable("policies", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -162,25 +177,46 @@ export const policies = pgTable("policies", {
   rules: jsonb("rules").notNull(),
   scope: policyScopeEnum("scope").default("global").notNull(),
   status: policyStatusEnum("status").default("draft").notNull(),
-  agentClassId: uuid("agent_class_id"),
+  agentClassId: uuid("agent_class_id").references(() => agentClasses.id, { onDelete: "set null" }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => [
+  index("idx_policies_scope_status").on(table.scope, table.status),
+]);
+
+export const actions = pgTable("actions", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  agentId: uuid("agent_id").notNull().references(() => agents.id, { onDelete: "restrict" }),
+  actionType: actionTypeEnum("action_type").notNull(),
+  actionDetails: jsonb("action_details"),
+  riskLevel: riskLevelEnum("risk_level").notNull(),
+  riskScore: integer("risk_score"),
+  outcome: outcomeEnum("outcome").default("pending").notNull(),
+  timestamp: timestamp("timestamp", { withTimezone: true }).defaultNow().notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+}, (table) => [
+  index("idx_actions_agent_timestamp").on(table.agentId, table.timestamp),
+  index("idx_actions_outcome_risk").on(table.outcome, table.riskLevel),
+  index("idx_actions_type_timestamp").on(table.actionType, table.timestamp),
+]);
 
 export const policyEvaluations = pgTable("policy_evaluations", {
   id: uuid("id").primaryKey().defaultRandom(),
-  actionId: uuid("action_id").notNull(),
-  policyId: uuid("policy_id").notNull(),
+  actionId: uuid("action_id").notNull().references(() => actions.id, { onDelete: "cascade" }),
+  policyId: uuid("policy_id").notNull().references(() => policies.id, { onDelete: "restrict" }),
   policyVersion: integer("policy_version").notNull(),
   result: outcomeEnum("result").notNull(),
   matchedRules: jsonb("matched_rules").default([]),
   evaluationLatencyMs: integer("evaluation_latency_ms"),
   evaluatedAt: timestamp("evaluated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => [
+  index("idx_policy_evaluations_action").on(table.actionId),
+  index("idx_policy_evaluations_policy").on(table.policyId, table.actionId),
+]);
 
 export const reasoningTraces = pgTable("reasoning_traces", {
   id: uuid("id").primaryKey().defaultRandom(),
-  actionId: uuid("action_id").notNull(),
+  actionId: uuid("action_id").notNull().references(() => actions.id, { onDelete: "cascade" }),
   prompt: text("prompt"),
   modelResponse: text("model_response"),
   toolCalls: jsonb("tool_calls").default([]),
@@ -191,51 +227,54 @@ export const reasoningTraces = pgTable("reasoning_traces", {
   isHallucinationCascade: boolean("is_hallucination_cascade").default(false),
   cascadePointIndex: integer("cascade_point_index"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
-
-export const actions = pgTable("actions", {
-  id: uuid("id").primaryKey().defaultRandom(),
-  agentId: uuid("agent_id").notNull(),
-  actionType: actionTypeEnum("action_type").notNull(),
-  actionDetails: jsonb("action_details"),
-  riskLevel: riskLevelEnum("risk_level").notNull(),
-  riskScore: integer("risk_score"),
-  outcome: outcomeEnum("outcome").default("pending").notNull(),
-  reasoningTraceId: uuid("reasoning_trace_id"),
-  policyEvaluationId: uuid("policy_evaluation_id"),
-  approvalId: uuid("approval_id"),
-  timestamp: timestamp("timestamp", { withTimezone: true }).defaultNow().notNull(),
-  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => [
+  index("idx_reasoning_traces_action").on(table.actionId),
+]);
 
 export const approvals = pgTable("approvals", {
   id: uuid("id").primaryKey().defaultRandom(),
-  actionId: uuid("action_id").notNull(),
-  supervisorId: uuid("supervisor_id").notNull(),
+  actionId: uuid("action_id").notNull().references(() => actions.id, { onDelete: "cascade" }),
+  supervisorId: uuid("supervisor_id").notNull().references(() => users.id, { onDelete: "restrict" }),
   status: approvalStatusEnum("status").default("pending").notNull(),
   decision: approvalStatusEnum("decision"),
   reason: text("reason"),
   decidedAt: timestamp("decided_at", { withTimezone: true }),
-  escalationId: uuid("escalation_id"),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => [
+  uniqueIndex("idx_approvals_action").on(table.actionId),
+  index("idx_approvals_supervisor_status").on(table.supervisorId, table.status),
+]);
+
+export const escalations = pgTable("escalations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  approvalId: uuid("approval_id").notNull().references(() => approvals.id, { onDelete: "cascade" }),
+  escalatedToSupervisorId: uuid("escalated_to_supervisor_id").notNull().references(() => users.id, { onDelete: "restrict" }),
+  reason: text("reason"),
+  escalatedAt: timestamp("escalated_at", { withTimezone: true }).defaultNow().notNull(),
+  resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+}, (table) => [
+  index("idx_escalations_approval").on(table.approvalId),
+]);
 
 export const auditLogs = pgTable("audit_logs", {
   id: uuid("id").primaryKey().defaultRandom(),
-  agentId: uuid("agent_id"),
-  actionId: uuid("action_id"),
+  agentId: uuid("agent_id").references(() => agents.id, { onDelete: "restrict" }),
+  actionId: uuid("action_id").references(() => actions.id, { onDelete: "restrict" }),
   eventType: auditEventTypeEnum("event_type").notNull(),
   payload: jsonb("payload").notNull(),
   previousHash: varchar("previous_hash", { length: 128 }).notNull(),
   currentHash: varchar("current_hash", { length: 128 }).notNull(),
   timestamp: timestamp("timestamp", { withTimezone: true }).defaultNow().notNull(),
-});
+}, (table) => [
+  index("idx_audit_logs_agent_timestamp").on(table.agentId, table.timestamp),
+  index("idx_audit_logs_event_timestamp").on(table.eventType, table.timestamp),
+]);
 
 export const supervisorAcknowledgments = pgTable("supervisor_acknowledgments", {
   id: uuid("id").primaryKey().defaultRandom(),
-  supervisorId: uuid("supervisor_id").notNull(),
-  agentId: uuid("agent_id").notNull(),
+  supervisorId: uuid("supervisor_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  agentId: uuid("agent_id").notNull().references(() => agents.id, { onDelete: "cascade" }),
   acknowledgedAt: timestamp("acknowledged_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
@@ -244,11 +283,22 @@ export const supervisorAcknowledgments = pgTable("supervisor_acknowledgments", {
 export const usersRelations = relations(users, ({ many }) => ({
   agents: many(agents, { relationName: "supervisor" }),
   approvals: many(approvals, { relationName: "supervisor" }),
+  escalations: many(escalations, { relationName: "escalated_supervisor" }),
   acknowledgments: many(supervisorAcknowledgments),
 }));
 
 export const sandboxConfigsRelations = relations(sandboxConfigs, ({ many }) => ({
   agents: many(agents),
+  agentClasses: many(agentClasses),
+}));
+
+export const agentClassesRelations = relations(agentClasses, ({ one, many }) => ({
+  defaultSandboxConfig: one(sandboxConfigs, {
+    fields: [agentClasses.defaultSandboxConfigId],
+    references: [sandboxConfigs.id],
+  }),
+  agents: many(agents),
+  policies: many(policies),
 }));
 
 export const agentCredentialsRelations = relations(agentCredentials, ({ one }) => ({
@@ -264,19 +314,24 @@ export const agentsRelations = relations(agents, ({ one, many }) => ({
     references: [users.id],
     relationName: "supervisor",
   }),
-  credential: one(agentCredentials, {
-    fields: [agents.credentialId],
-    references: [agentCredentials.id],
+  class: one(agentClasses, {
+    fields: [agents.classId],
+    references: [agentClasses.id],
   }),
   sandboxConfig: one(sandboxConfigs, {
     fields: [agents.sandboxConfigId],
     references: [sandboxConfigs.id],
   }),
+  credentials: many(agentCredentials),
   actions: many(actions),
   acknowledgments: many(supervisorAcknowledgments),
 }));
 
-export const policiesRelations = relations(policies, ({ many }) => ({
+export const policiesRelations = relations(policies, ({ one, many }) => ({
+  agentClass: one(agentClasses, {
+    fields: [policies.agentClassId],
+    references: [agentClasses.id],
+  }),
   evaluations: many(policyEvaluations),
 }));
 
@@ -298,26 +353,17 @@ export const reasoningTracesRelations = relations(reasoningTraces, ({ one }) => 
   }),
 }));
 
-export const actionsRelations = relations(actions, ({ one }) => ({
+export const actionsRelations = relations(actions, ({ one, many }) => ({
   agent: one(agents, {
     fields: [actions.agentId],
     references: [agents.id],
   }),
-  reasoningTrace: one(reasoningTraces, {
-    fields: [actions.reasoningTraceId],
-    references: [reasoningTraces.id],
-  }),
-  policyEvaluation: one(policyEvaluations, {
-    fields: [actions.policyEvaluationId],
-    references: [policyEvaluations.id],
-  }),
-  approval: one(approvals, {
-    fields: [actions.approvalId],
-    references: [approvals.id],
-  }),
+  reasoningTrace: many(reasoningTraces),
+  policyEvaluations: many(policyEvaluations),
+  approval: many(approvals),
 }));
 
-export const approvalsRelations = relations(approvals, ({ one }) => ({
+export const approvalsRelations = relations(approvals, ({ one, many }) => ({
   action: one(actions, {
     fields: [approvals.actionId],
     references: [actions.id],
@@ -326,6 +372,19 @@ export const approvalsRelations = relations(approvals, ({ one }) => ({
     fields: [approvals.supervisorId],
     references: [users.id],
     relationName: "supervisor",
+  }),
+  escalations: many(escalations),
+}));
+
+export const escalationsRelations = relations(escalations, ({ one }) => ({
+  approval: one(approvals, {
+    fields: [escalations.approvalId],
+    references: [approvals.id],
+  }),
+  escalatedToSupervisor: one(users, {
+    fields: [escalations.escalatedToSupervisorId],
+    references: [users.id],
+    relationName: "escalated_supervisor",
   }),
 }));
 

@@ -13,6 +13,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { MobileSidebar } from "./mobile-sidebar";
+import { SignOutButton } from "@/components/auth/sign-out-button";
 
 const breadcrumbMap: Record<string, string> = {
   agents: "Agents",
@@ -73,18 +74,21 @@ export function DashboardHeader({ title }: { title?: string }) {
           >
             <Avatar className="size-6">
               <AvatarFallback className="bg-primary/10 text-[11px] font-medium text-primary">
-                JD
+                U
               </AvatarFallback>
             </Avatar>
-            <span className="hidden sm:inline">John Doe</span>
+            <span className="hidden sm:inline">Account</span>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end">
             <DropdownMenuLabel>My Account</DropdownMenuLabel>
             <DropdownMenuSeparator />
-            <DropdownMenuItem>Profile</DropdownMenuItem>
-            <DropdownMenuItem>Settings</DropdownMenuItem>
+            <DropdownMenuItem>
+              <Link href="/dashboard/settings">Settings</Link>
+            </DropdownMenuItem>
             <DropdownMenuSeparator />
-            <DropdownMenuItem variant="destructive">Sign out</DropdownMenuItem>
+            <DropdownMenuItem variant="destructive">
+              <SignOutButton />
+            </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
       </div>

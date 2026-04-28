@@ -4,7 +4,11 @@ import * as schema from "./schema";
 
 const connectionString = process.env.DATABASE_URL!;
 
-const client = postgres(connectionString);
+const client = postgres(connectionString, {
+  ssl: "require",
+  connect_timeout: 10,
+});
+
 export const db = drizzle(client, { schema });
 
 export type Database = typeof db;

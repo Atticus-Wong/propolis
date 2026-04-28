@@ -1,0 +1,24 @@
+import { db } from "@/lib/db";
+import { users } from "@/lib/db/schema";
+import { eq } from "drizzle-orm";
+
+export async function getUserById(id: string) {
+  const [user] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+  return user ?? null;
+}
+
+export async function getUserByEmail(email: string) {
+  const [user] = await db.select().from(users).where(eq(users.email, email)).limit(1);
+  return user ?? null;
+}
+
+export async function listSupervisors() {
+  return db
+    .select()
+    .from(users)
+    .where(eq(users.role, "supervisor"));
+}
+
+export async function listUsers() {
+  return db.select().from(users);
+}
