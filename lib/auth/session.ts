@@ -3,15 +3,12 @@ import "server-only";
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "./server";
-import { db } from "@/lib/db";
-import { users } from "@/lib/db/schema";
-import { eq } from "drizzle-orm";
 
 export type AuthUser = {
   id: string;
   email: string;
   name: string;
-  role: (typeof users.$inferSelect)["role"];
+  role: string;
 };
 
 export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
@@ -25,21 +22,11 @@ export const getCurrentUser = cache(async (): Promise<AuthUser | null> => {
     return null;
   }
 
-  const [user] = await db
-    .select()
-    .from(users)
-    .where(eq(users.id, authUser.id))
-    .limit(1);
-
-  if (!user) {
-    return null;
-  }
-
   return {
-    id: user.id,
-    email: user.email,
-    name: user.name,
-    role: user.role,
+    id: authUser.id,
+    email: authUser.email ?? "",
+    name: authUser.user_metadata?.name ?? authUser.email?.split("@")[0] ?? "User",
+    role: authUser.app_metadata?.role ?? "supervisor",
   };
 });
 

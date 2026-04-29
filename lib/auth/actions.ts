@@ -3,9 +3,6 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient } from "./server";
-import { db } from "@/lib/db";
-import { users } from "@/lib/db/schema";
-import { eq } from "drizzle-orm";
 import { z } from "zod";
 
 const loginSchema = z.object({
@@ -68,37 +65,25 @@ export async function signup(
 
   const supabase = await createServerSupabaseClient();
 
-  const { data, error } = await supabase.auth.signUp({
+  const { error } = await supabase.auth.signUp({
     email: result.data.email,
     password: result.data.password,
+    options: {
+      data: {
+        name: result.data.name,
+      },
+    },
   });
 
   if (error) {
     return { success: false, error: error.message };
   }
 
-  if (data.user) {
-    const existingUser = await db
-      .select()
-      .from(users)
-      .where(eq(users.id, data.user.id))
-      .limit(1);
-
-    if (existingUser.length === 0) {
-      await db.insert(users).values({
-        id: data.user.id,
-        email: result.data.email,
-        name: result.data.name,
-        role: "supervisor",
-      });
-    }
-  }
-
   revalidatePath("/dashboard", "layout");
   redirect("/dashboard");
 }
 
-export async function signOut() {
+export async function logout() {
   const supabase = await createServerSupabaseClient();
   await supabase.auth.signOut();
   revalidatePath("/", "layout");
